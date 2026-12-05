@@ -142,7 +142,7 @@ function points(lat,lon,r){
  return P;
 }
 async function wiki1(lang,lat,lon,rm){
- const u=`https://${lang}.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${lat}|${lon}&ggsradius=${rm}&ggslimit=300&prop=coordinates|description|pageimages&colimit=max&piprop=thumbnail&pithumbsize=480&pilimit=50&format=json&origin=*`;
+ const u=`https://${lang}.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${lat}|${lon}&ggsradius=${rm}&ggslimit=300&prop=coordinates|description|pageimages|pageprops${lang==="en"?"|langlinks&lllang=tr&lllimit=max":""}&ppprop=wikibase_item&colimit=max&piprop=thumbnail&pithumbsize=480&pilimit=50&format=json&origin=*`;
  try{const j=await (await fetch(u)).json();return Object.values(j.query?.pages||{}).map(p=>({...p,lang}))}catch(e){wikiErr++;return[]}
 }
 async function wiki(lat,lon,r){
@@ -153,13 +153,32 @@ async function wiki(lat,lon,r){
  }
  const seen=new Set();return out.filter(p=>{const k=p.lang+p.pageid;if(seen.has(k))return false;seen.add(k);return true});
 }
+const DEFT={tarih:"Tarihi yer",kultur:"Müze",doga:"Doğal güzellik",diger:"Gezilecek yer"};
 function fromWiki(p){
  const c=p.coordinates?.[0];if(!c)return null;const d=p.description||"",txt=p.title+" "+d;
+ const r0=fromWiki0(p,c,d,txt);if(!r0)return null;
+ r0.qid=p.pageprops?.wikibase_item||"";
+ if(p.lang==="en"){const tr=p.langlinks?.[0]?.["*"];
+  if(tr){r0.name=tr;r0.wiki={lang:"tr",title:tr}}
+  r0.needTr=true;r0.type=r0.ev?r0.evt:DEFT[r0.cat]}
+ return r0;
+}
+function fromWiki0(p,c,d,txt){
  const ev=EV.find(([re])=>re.test(txt));
- if(ev)return{id:"w"+p.pageid,name:p.title,lat:c.lat,lon:c.lon,cat:"olay",type:d||ev[1],ev:true,wiki:{lang:p.lang||"tr",title:p.title},thumb:p.thumbnail?.source||""};
+ if(ev)return{id:"w"+p.pageid,name:p.title,lat:c.lat,lon:c.lon,cat:"olay",type:d||ev[1],evt:ev[1],ev:true,wiki:{lang:p.lang||"tr",title:p.title},thumb:p.thumbnail?.source||""};
  if(/mahalle|köy|ilçe|belde|okul|lise|üniversite|stadyum|havalimanı|otel|hastane|cadde|sokak|istasyon|şirket|kulüp|village|neighbourhood|neighborhood|district|school|hotel|hospital|street|airport|stadium|company|municipality|town in|city in/i.test(d))return null;
  const k=KW.find(([re])=>re.test(txt));if(!k)return null;
  return{id:"w"+p.pageid,name:p.title,lat:c.lat,lon:c.lon,cat:k[1],type:d||"Wikipedia",wiki:{lang:p.lang||"tr",title:p.title},thumb:p.thumbnail?.source||""};
+}
+async function trLabels(list){
+ const need=list.filter(x=>x.needTr&&x.qid),ids=[...new Set(need.map(x=>x.qid))];
+ for(let i=0;i<ids.length;i+=50){
+  try{const j=await (await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.slice(i,i+50).join("|")}&props=labels|descriptions&languages=tr&format=json&origin=*`)).json();
+   for(const x of need){const e=j.entities?.[x.qid];if(!e)continue;
+    if(e.labels?.tr&&x.wiki.lang!=="tr")x.name=e.labels.tr.value;
+    if(e.descriptions?.tr)x.type=e.descriptions.tr.value}
+  }catch(e){}
+ }
 }
 let run=0;
 async function load(){
@@ -190,7 +209,7 @@ async function load(){
   if(!items.length&&(A===null&&!osmFail||W===null)){$("cnt").textContent="";return}
   render();
  };
- wiki(S.lat,S.lon,evR).then(r=>{W=r.map(fromWiki).filter(Boolean);finish()});
+ wiki(S.lat,S.lon,evR).then(async r=>{W=r.map(fromWiki).filter(Boolean);finish();await trLabels(W);if(my===run)finish()});
  overpass(S.lat,S.lon,S.rad).then(r=>{A=r.map(fromOsm).filter(Boolean);finish()}).catch(()=>{osmFail=true;finish()});
 }
 const list=()=>items.filter(i=>S.cat==="hepsi"||(S.cat==="gittim"?done[i.id]:i.cat===S.cat));
@@ -210,13 +229,16 @@ function render(){
 async function fill(i,el){
  const b=el.querySelector(".bd");if(b.dataset.ok)return;b.dataset.ok=1;b.innerHTML=`<p class="mt">Yükleniyor…</p>`;
  let text=i.desc||"",img=i.thumb||"",link="";
- if(i.wiki){try{const j=await (await fetch(`https://${i.wiki.lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(i.wiki.title)}`)).json();text=j.extract||text;img=j.thumbnail?.source||img;link=j.content_urls?.mobile?.page||""}catch(e){}}
+ let en=false,trUrl="";
+ if(i.wiki&&i.wiki.lang==="en"){try{const j=await (await fetch(`https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(i.wiki.title)}&prop=langlinks&lllang=tr&format=json&origin=*`)).json();const t=Object.values(j.query?.pages||{})[0]?.langlinks?.[0]?.["*"];if(t)i.wiki={lang:"tr",title:t}}catch(e){}}
+ if(i.wiki){try{const j=await (await fetch(`https://${i.wiki.lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(i.wiki.title)}`)).json();text=j.extract||text;img=j.thumbnail?.source||img;link=j.content_urls?.mobile?.page||"";en=i.wiki.lang==="en"&&!!j.extract}catch(e){}}
+ if(en)trUrl=`https://translate.google.com/translate?sl=en&tl=tr&u=${encodeURIComponent(link)}`;
  const meta=[i.hours&&"Saatler: "+i.hours,i.fee==="no"&&"Giriş ücretsiz",i.fee==="yes"&&"Giriş ücretli"].filter(Boolean).map(esc).join(" · ");
- b.innerHTML=`${img?`<img src="${esc(img)}" alt="" loading="lazy">`:""}${meta?`<p class="mt">${meta}</p>`:""}<p>${text?esc(text):"Bu yer için henüz bir hikâye bulunamadı."}</p>
+ b.innerHTML=`${img?`<img src="${esc(img)}" alt="" loading="lazy">`:""}${meta?`<p class="mt">${meta}</p>`:""}${en?`<p class="mt">Türkçe kaynağı yok, İngilizce Wikipedia'dan:</p>`:""}<p>${text?esc(text):"Bu yer için henüz bir hikâye bulunamadı."}</p>
  <div class="ac"><a class="a p" href="https://www.google.com/maps/dir/?api=1&destination=${i.lat},${i.lon}" target="_blank" rel="noopener">Yol tarifi</a>
  <a class="a" href="https://www.google.com/maps/search/?api=1&query=${i.lat},${i.lon}" target="_blank" rel="noopener">Haritada gör</a>
  ${i.ev?"":`<button class="a" data-done="${esc(i.id)}">${done[i.id]?"Gittim ✓":"Gittim"}</button>`}
- ${link?`<a class="a" href="${esc(link)}" target="_blank" rel="noopener">Devamını oku</a>`:""}</div>`;
+ ${trUrl?`<a class="a p" href="${esc(trUrl)}" target="_blank" rel="noopener">Türkçe oku</a>`:link?`<a class="a" href="${esc(link)}" target="_blank" rel="noopener">Devamını oku</a>`:""}</div>`;
 }
 let photos=null,photoKey="";
 const strip=h=>{const d=document.createElement("div");d.innerHTML=h||"";return (d.textContent||"").replace(/\s+/g," ").trim()};
@@ -260,7 +282,7 @@ function renderPhotos(){
  $("out").innerHTML=`<p class="note">En eskiden yeniye sıralı (1985 öncesi). Fotoğraflar Wikimedia Commons'tan gelir; ${photos.city?`"yakında" yazmayanlar ${esc(photos.city)} genelinden eski fotoğraflardır.`:""} Yıl, fotoğrafın kayıtlı çekim tarihidir.</p><div class="gr">`+
   photos.slice(0,shown).map(p=>`<figure class="ph"><a href="${esc(p.page)}" target="_blank" rel="noopener"><img src="${esc(p.img)}" alt="${esc(p.desc)}" loading="lazy"></a>
   <figcaption><span class="yr">${p.y}</span> <span class="cr">${p.km!=null?"· yakında, "+fmtKm(p.km):p.ref==="city"?"· "+esc(photos.city)+" geneli":""}</span>
-  <p class="ds2">${esc(p.desc)}</p><span class="cr">${esc(p.by||"Bilinmeyen fotoğrafçı")}${p.lic?" · "+esc(p.lic):""} · <a href="${esc(p.page)}" target="_blank" rel="noopener">Commons</a></span></figcaption></figure>`).join("")+`</div>`+
+  <p class="ds2">${esc(p.desc)}</p>${/[a-z]{3,}/i.test(p.desc)&&!/[çğıöşü]/i.test(p.desc)?`<a class="cr" href="https://translate.google.com/?sl=auto&tl=tr&op=translate&text=${encodeURIComponent(p.desc)}" target="_blank" rel="noopener">Türkçeye çevir</a><br>`:""}<span class="cr">${esc(p.by||"Bilinmeyen fotoğrafçı")}${p.lic?" · "+esc(p.lic):""} · <a href="${esc(p.page)}" target="_blank" rel="noopener">Commons</a></span></figcaption></figure>`).join("")+`</div>`+
   (photos.length>shown?`<button class="a more" id="more">Daha fazla göster (${photos.length-shown})</button>`:"");
 }
 function setLoc(lat,lon,label){S.lat=lat;S.lon=lon;S.label=label;photos=null;load()}
