@@ -112,7 +112,8 @@ const howFar=k=>k<1.2?`yürüyerek ${Math.max(1,Math.round(k*13))} dk`:`arabayla
 
 async function overpass(lat,lon,r){
  const a=`(around:${r*1000},${lat},${lon})`;
- const q=`[out:json][timeout:90][maxsize:268435456];(nwr${a}["historic"~"^(${Object.keys(HIST).join("|")})$"]["name"];nwr${a}["tourism"~"^(museum|gallery|viewpoint|attraction)$"]["name"];nwr${a}["natural"~"^(${Object.keys(NAT).join("|")})$"]["name"];nwr${a}["waterway"="waterfall"]["name"];nwr${a}["leisure"="nature_reserve"]["name"];);out center tags 1500;`;
+ const H=r>10?"archaeological_site|castle|fort|theatre|aqueduct|caravanserai|battlefield|city_gate|ruins|monument|tomb":Object.keys(HIST).join("|");
+ const q=`[out:json][timeout:60];(nwr${a}["historic"~"^(${H})$"]["name"];nwr${a}["tourism"~"^(museum|gallery|viewpoint|attraction)$"]["name"];nwr${a}["natural"~"^(${Object.keys(NAT).join("|")})$"]["name"];nwr${a}["waterway"="waterfall"]["name"];nwr${a}["leisure"="nature_reserve"]["name"];);out center tags 1500;`;
  for(const u of["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"]){
   try{const res=await fetch(u,{method:"POST",body:"data="+encodeURIComponent(q),headers:{"Content-Type":"application/x-www-form-urlencoded"}});if(res.ok)return (await res.json()).elements||[]}catch(e){}
  }
@@ -133,6 +134,7 @@ function fromOsm(e){
  const w=(t.wikipedia||"").match(/^(tr|en):(.+)$/);
  return{id:"o"+e.type[0]+e.id,name:t["name:tr"]||t.name,lat,lon,cat,type,wiki:w?{lang:w[1],title:w[2]}:null,hours:t.opening_hours||"",fee:t.fee||"",desc:t["description:tr"]||t.description||""};
 }
+let wikiErr=0;
 function points(lat,lon,r){
  const P=[[lat,lon]];if(r<=10)return P;
  const rings=r<=25?[[12,6]]:[[15,7],[32,12],[45,14]];
@@ -140,8 +142,8 @@ function points(lat,lon,r){
  return P;
 }
 async function wiki1(lang,lat,lon,rm){
- const u=`https://${lang}.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${lat}|${lon}&ggsradius=${rm}&ggslimit=300&prop=coordinates|description|pageimages&piprop=thumbnail&pithumbsize=480&format=json&origin=*`;
- try{const j=await (await fetch(u)).json();return Object.values(j.query?.pages||{}).map(p=>({...p,lang}))}catch(e){return[]}
+ const u=`https://${lang}.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${lat}|${lon}&ggsradius=${rm}&ggslimit=300&prop=coordinates|description|pageimages&colimit=max&piprop=thumbnail&pithumbsize=480&pilimit=50&format=json&origin=*`;
+ try{const j=await (await fetch(u)).json();return Object.values(j.query?.pages||{}).map(p=>({...p,lang}))}catch(e){wikiErr++;return[]}
 }
 async function wiki(lat,lon,r){
  const rm=Math.min(r*1000,10000),P=points(lat,lon,r),out=[];
@@ -159,31 +161,37 @@ function fromWiki(p){
  const k=KW.find(([re])=>re.test(txt));if(!k)return null;
  return{id:"w"+p.pageid,name:p.title,lat:c.lat,lon:c.lon,cat:k[1],type:d||"Wikipedia",wiki:{lang:p.lang||"tr",title:p.title},thumb:p.thumbnail?.source||""};
 }
+let run=0;
 async function load(){
- if(S.lat==null)return;
- $("st").textContent=`${S.label} çevresinde aranıyor…`;$("cnt").textContent="";$("out").innerHTML="";
+ if(S.lat==null)return;const my=++run;wikiErr=0;shown=30;
  const evR=Math.max(S.rad,10);
- $("st").textContent=`${S.label} çevresinde ${S.rad} km aranıyor… (geniş alanda 20–40 sn sürebilir)`;
- const [osm,wk]=await Promise.allSettled([overpass(S.lat,S.lon,S.rad),wiki(S.lat,S.lon,evR)]);
- const A=(osm.value||[]).map(fromOsm).filter(Boolean),W=(wk.value||[]).map(fromWiki).filter(Boolean);
- const norm=s=>s.toLocaleLowerCase("tr").replace(/[^a-zçğıöşü0-9]/g,"");
- const titles=new Set(A.filter(a=>a.wiki).map(a=>a.wiki.title.toLowerCase()));
- W.sort((a,b)=>(a.wiki.lang==="tr"?0:1)-(b.wiki.lang==="tr"?0:1));
- const merged=[...A];
- for(const w of W){
-  if(titles.has(w.name.toLowerCase()))continue;
-  if(w.wiki.lang==="en"&&merged.some(m=>dist(m.lat,m.lon,w.lat,w.lon)<0.3))continue;
-  const twin=!w.ev&&A.find(a=>dist(a.lat,a.lon,w.lat,w.lon)<0.25&&(norm(a.name).includes(norm(w.name).slice(0,6))||norm(w.name).includes(norm(a.name).slice(0,6))));
-  if(twin){twin.wiki=twin.wiki||w.wiki;twin.thumb=twin.thumb||w.thumb;continue}
-  merged.push(w);
- }
- const seen=new Set();
- items=merged.filter(i=>{const k=norm(i.name)+Math.round(i.lat*500)+Math.round(i.lon*500);if(seen.has(k))return false;seen.add(k);return true})
-  .map(i=>({...i,km:dist(S.lat,S.lon,i.lat,i.lon)}))
-  .filter(i=>i.km<=(i.ev?evR:S.rad)*1.05)
-  .sort((a,b)=>a.km-b.km);
- $("st").textContent=`${S.label} · ${S.rad} km`+(osm.status==="rejected"?" · harita verisi gelmedi, yalnız Wikipedia":"");
- shown=30;render();
+ $("st").textContent=`${S.label} çevresinde ${S.rad} km aranıyor…`;$("cnt").textContent="";$("out").innerHTML=`<div class="empty">Aranıyor… geniş alanda 20–40 sn sürebilir.</div>`;
+ let A=null,W=null,osmFail=false;
+ const finish=()=>{
+  if(my!==run)return;
+  const norm=x=>x.toLocaleLowerCase("tr").replace(/[^a-zçğıöşü0-9]/g,"");
+  const base=(A||[]).map(x=>({...x})),Ws=[...(W||[])].sort((a,b)=>(a.wiki.lang==="tr"?0:1)-(b.wiki.lang==="tr"?0:1));
+  const titles=new Set(base.filter(a=>a.wiki).map(a=>a.wiki.title.toLowerCase())),merged=[...base];
+  for(const w of Ws){
+   if(titles.has(w.name.toLowerCase()))continue;
+   if(w.wiki.lang==="en"&&merged.some(m=>dist(m.lat,m.lon,w.lat,w.lon)<0.3))continue;
+   const twin=!w.ev&&base.find(a=>dist(a.lat,a.lon,w.lat,w.lon)<0.25&&(norm(a.name).includes(norm(w.name).slice(0,6))||norm(w.name).includes(norm(a.name).slice(0,6))));
+   if(twin){twin.wiki=twin.wiki||w.wiki;twin.thumb=twin.thumb||w.thumb;continue}
+   merged.push(w);
+  }
+  const seen=new Set();
+  items=merged.filter(i=>{const k=norm(i.name)+Math.round(i.lat*500)+Math.round(i.lon*500);if(seen.has(k))return false;seen.add(k);return true})
+   .map(i=>({...i,km:dist(S.lat,S.lon,i.lat,i.lon)})).filter(i=>i.km<=(i.ev?evR:S.rad)*1.05).sort((a,b)=>a.km-b.km);
+  const parts=[`${S.label} · ${S.rad} km`];
+  if(A===null&&!osmFail)parts.push("harita verisi yükleniyor…");
+  if(osmFail)parts.push("harita verisi gelmedi");
+  if(W===null)parts.push("Wikipedia yükleniyor…");else if(wikiErr)parts.push(`Wikipedia'da ${wikiErr} istek başarısız`);
+  $("st").textContent=parts.join(" · ");
+  if(!items.length&&(A===null&&!osmFail||W===null)){$("cnt").textContent="";return}
+  render();
+ };
+ wiki(S.lat,S.lon,evR).then(r=>{W=r.map(fromWiki).filter(Boolean);finish()});
+ overpass(S.lat,S.lon,S.rad).then(r=>{A=r.map(fromOsm).filter(Boolean);finish()}).catch(()=>{osmFail=true;finish()});
 }
 const list=()=>items.filter(i=>S.cat==="hepsi"||(S.cat==="gittim"?done[i.id]:i.cat===S.cat));
 function render(){
@@ -234,7 +242,7 @@ async function loadPhotos(){
  const key=S.lat+","+S.lon+","+S.rad;if(photoKey===key&&photos)return render();
  photoKey=key;photos=null;$("out").innerHTML=`<div class="empty">Eski fotoğraflar aranıyor…</div>`;$("cnt").textContent="";
  const r=Math.min(Math.max(S.rad,2)*1000,10000);
- const near=await commons(`generator=geosearch&ggscoord=${S.lat}|${S.lon}&ggsradius=${r}&ggsnamespace=6&ggslimit=200&prop=imageinfo|coordinates`);
+ const near=await commons(`generator=geosearch&ggscoord=${S.lat}|${S.lon}&ggsradius=${r}&ggsnamespace=6&ggslimit=200&prop=imageinfo|coordinates&colimit=max`);
  let list=near.map(p=>toPhoto(p,"near")).filter(Boolean);
  let city="";
  try{const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&accept-language=en&lat=${S.lat}&lon=${S.lon}`)).json();const a=j.address||{};city=a.city||a.town||a.province||a.state||""}catch(e){}
