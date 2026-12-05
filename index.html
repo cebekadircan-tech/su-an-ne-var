@@ -260,28 +260,37 @@ function toPhoto(p,ref){
  const c=p.coordinates?.[0];
  return{t:p.title,y,img:ii.thumburl||ii.url,page:ii.descriptionurl,desc:strip(m.ImageDescription?.value||m.ObjectName?.value||p.title.replace(/^File:|\.[a-z]+$/gi,"")).slice(0,220),by:strip(m.Artist?.value).slice(0,60),lic:strip(m.LicenseShortName?.value),km:c?dist(S.lat,S.lon,c.lat,c.lon):null,ref};
 }
+let photoBusy="";
 async function loadPhotos(){
- const key=S.lat+","+S.lon+","+S.rad;if(photoKey===key&&photos)return render();
- photoKey=key;photos=null;$("out").innerHTML=`<div class="empty">Eski fotoğraflar aranıyor…</div>`;$("cnt").textContent="";
+ const key=S.lat+","+S.lon+","+S.rad;
+ if(photoKey===key&&photos)return render();
+ if(photoBusy===key)return;photoBusy=key;
+ photoKey=key;photos=null;$("out").innerHTML=`<div class="empty">Eski fotoğraflar aranıyor… (10–20 sn)</div>`;$("cnt").textContent="";
  const r=Math.min(Math.max(S.rad,2)*1000,10000);
- const near=await commons(`generator=geosearch&ggscoord=${S.lat}|${S.lon}&ggsradius=${r}&ggsnamespace=6&ggslimit=200&prop=imageinfo|coordinates&colimit=max`);
- let list=near.map(p=>toPhoto(p,"near")).filter(Boolean);
- let city="";
- try{const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&accept-language=en&lat=${S.lat}&lon=${S.lon}`)).json();const a=j.address||{};city=a.city||a.town||a.province||a.state||""}catch(e){}
- if(city){
-  const cat=await commons(`generator=categorymembers&gcmtitle=${encodeURIComponent("Category:Old photographs of "+city)}&gcmtype=file&gcmlimit=200&prop=imageinfo`);
-  list=list.concat(cat.map(p=>toPhoto(p,"city")).filter(Boolean));
- }
- const seen=new Set();photos=list.filter(p=>!seen.has(p.t)&&seen.add(p.t)).sort((a,b)=>a.y-b.y||(a.ref==="near"?-1:1));
- photos.city=city;render();
+ let place="",prov="";
+ try{const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=12&accept-language=tr&lat=${S.lat}&lon=${S.lon}`)).json();const ad=j.address||{};place=ad.town||ad.city||ad.municipality||ad.county||"";prov=ad.province||ad.state||ad.city||""}catch(e){}
+ if(S.label&&S.label!=="Konumun")place=S.label;
+ prov=prov.replace(/ İli$| Province$/,"");
+ const OLD="(eski OR old OR 1880 OR 1890 OR 1900 OR 1910 OR 1920 OR 1930 OR 1940 OR 1950 OR 1960 OR 1970 OR postcard OR kartpostal OR ottoman OR osmanlı)";
+ const q=t=>`generator=search&gsrnamespace=6&gsrlimit=100&gsrsearch=${encodeURIComponent(`"${t}" ${OLD} filetype:bitmap`)}&prop=imageinfo`;
+ const sites=items.filter(i=>i.cat==="tarih"&&i.km<=Math.max(S.rad,3)).slice(0,4).map(i=>i.name);
+ const jobs=[commons(`generator=geosearch&ggscoord=${S.lat}|${S.lon}&ggsradius=${r}&ggsnamespace=6&ggslimit=200&prop=imageinfo|coordinates&colimit=max`).then(x=>x.map(p=>toPhoto(p,"near")))];
+ if(place)jobs.push(commons(q(place)).then(x=>x.map(p=>toPhoto(p,"place"))));
+ if(prov&&prov!==place)jobs.push(commons(q(prov)).then(x=>x.map(p=>toPhoto(p,"prov"))));
+ sites.forEach(n=>jobs.push(commons(q(n)).then(x=>x.map(p=>{const o=toPhoto(p,"site");if(o)o.site=n;return o}))));
+ const all=(await Promise.all(jobs)).flat().filter(Boolean);
+ photoBusy="";if(photoKey!==key)return;
+ const rank={near:0,site:1,place:2,prov:3},seen=new Set();
+ photos=all.sort((x,y)=>rank[x.ref]-rank[y.ref]).filter(p=>!seen.has(p.t)&&seen.add(p.t)).sort((x,y)=>x.y-y.y);
+ photos.place=place;photos.prov=prov;render();
 }
 function renderPhotos(){
  if(!photos)return loadPhotos();
  $("cnt").textContent=photos.length?`${photos.length} fotoğraf`:"";
  if(!photos.length){$("out").innerHTML=`<div class="empty">Bu çevrede çekim yılı kayıtlı eski bir fotoğraf bulamadım. Yarıçapı büyütmeyi ya da daha merkezi bir yer aramayı dene.</div>`;return}
- $("out").innerHTML=`<p class="note">En eskiden yeniye sıralı (1985 öncesi). Fotoğraflar Wikimedia Commons'tan gelir; ${photos.city?`"yakında" yazmayanlar ${esc(photos.city)} genelinden eski fotoğraflardır.`:""} Yıl, fotoğrafın kayıtlı çekim tarihidir.</p><div class="gr">`+
+ $("out").innerHTML=`<p class="note">En eskiden yeniye sıralı (1985 öncesi). Fotoğraflar Wikimedia Commons'tan gelir; altında nereye ait olduğu yazar. Yıl, fotoğrafın kayıtlı çekim tarihidir.</p><div class="gr">`+
   photos.slice(0,shown).map(p=>`<figure class="ph"><a href="${esc(p.page)}" target="_blank" rel="noopener"><img src="${esc(p.img)}" alt="${esc(p.desc)}" loading="lazy"></a>
-  <figcaption><span class="yr">${p.y}</span> <span class="cr">${p.km!=null?"· yakında, "+fmtKm(p.km):p.ref==="city"?"· "+esc(photos.city)+" geneli":""}</span>
+  <figcaption><span class="yr">${p.y}</span> <span class="cr">· ${p.km!=null?"yakında, "+fmtKm(p.km):p.ref==="site"?esc(p.site):p.ref==="place"?esc(photos.place):esc(photos.prov)+" geneli"}</span>
   <p class="ds2">${esc(p.desc)}</p>${/[a-z]{3,}/i.test(p.desc)&&!/[çğıöşü]/i.test(p.desc)?`<a class="cr" href="https://translate.google.com/?sl=auto&tl=tr&op=translate&text=${encodeURIComponent(p.desc)}" target="_blank" rel="noopener">Türkçeye çevir</a><br>`:""}<span class="cr">${esc(p.by||"Bilinmeyen fotoğrafçı")}${p.lic?" · "+esc(p.lic):""} · <a href="${esc(p.page)}" target="_blank" rel="noopener">Commons</a></span></figcaption></figure>`).join("")+`</div>`+
   (photos.length>shown?`<button class="a more" id="more">Daha fazla göster (${photos.length-shown})</button>`:"");
 }
