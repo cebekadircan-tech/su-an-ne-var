@@ -94,8 +94,8 @@ const RADS=[1,3,10,25,50];
 const CATS={hepsi:"Hepsi",eski:"Eski fotoğraflar",olay:"Burada yaşandı",tarih:"Tarih",kultur:"Müze",doga:"Doğa",gittim:"Gittiklerim"};
 const HIST={archaeological_site:"Ören yeri",ruins:"Kalıntı",castle:"Kale",fort:"Kale",monument:"Anıt",memorial:"Anıt",city_gate:"Kent kapısı",aqueduct:"Su kemeri",bridge:"Tarihi köprü",tomb:"Türbe / mezar",church:"Tarihi kilise",mosque:"Tarihi cami",caravanserai:"Kervansaray",tower:"Tarihi kule",building:"Tarihi yapı",citywalls:"Sur",palace:"Saray",theatre:"Antik tiyatro",manor:"Konak",battlefield:"Savaş alanı",wreck:"Batık"};
 const NAT={waterfall:"Şelale",cave_entrance:"Mağara",beach:"Plaj",bay:"Koy",gorge:"Kanyon",spring:"Kaynak"};
-const EV=[[/muharebe|savaş[ıi]|kuşatma|seferi|çarpışma|baskın/i,"Savaş / kuşatma"],[/deprem|sel\b|sel felaketi|yangın|tsunami|heyelan|çığ/i,"Afet"],[/kaza|kazası|batığı|batık|düştü|faciası|kazası/i,"Kaza"],[/antlaşma|anlaşması|kongre|konferans/i,"Antlaşma / toplantı"],[/isyan|ayaklanma|direniş/i,"Ayaklanma"]];
-const KW=[[/antik|harabe|ören|höyük|tiyatro|kale|sur\b|su kemeri|köprü|türbe|kervansaray|\bhan\b|cami|kilise|manastır|anıt|nekropol|agora|tapınak|antik kent|medrese|hamam/i,"tarih"],[/müze/i,"kultur"],[/şelale|mağara|kanyon|plaj|koy\b|milli park|tabiat parkı|göl\b|vadi/i,"doga"]];
+const EV=[[/muharebe|savaş[ıi]|kuşatma|seferi|çarpışma|baskın|battle of|siege of/i,"Savaş / kuşatma"],[/earthquake|shipwreck|air crash|plane crash/i,"Afet / kaza"],[/deprem|sel\b|sel felaketi|yangın|tsunami|heyelan|çığ/i,"Afet"],[/kaza|kazası|batığı|batık|düştü|faciası|kazası/i,"Kaza"],[/antlaşma|anlaşması|kongre|konferans/i,"Antlaşma / toplantı"],[/isyan|ayaklanma|direniş/i,"Ayaklanma"]];
+const KW=[[/antik|harabe|ören|höyük|tiyatro|kale|kalesi|sur\b|surları|su kemeri|köprü|türbe|kervansaray|\bhan\b|hanı|cami|camii|kilise|manastır|anıt|nekropol|agora|tapınak|medrese|hamam|minare|kapı|kapısı|kule|saat kulesi|konak|saray|çeşme|deniz feneri|tarihi|ancient|ruins|castle|mosque|church|theatre|theater|aqueduct|bridge|tomb|temple|fortress|caravanserai|archaeological|historic/i,"tarih"],[/müze|museum/i,"kultur"],[/şelale|mağara|kanyon|plaj|koy\b|koyu|milli park|tabiat parkı|göl\b|gölü|vadi|vadisi|ada\b|adası|burun|burnu|dağı|waterfall|cave|canyon|beach|bay\b|national park|lake|island|valley/i,"doga"]];
 let S={rad:3,cat:"hepsi",lat:null,lon:null,label:""},items=[],shown=30;
 let done={};try{done=JSON.parse(localStorage.getItem("sanv-done")||"{}")}catch(e){}
 try{const r=+localStorage.getItem("sanv-rad");if(RADS.includes(r))S.rad=r}catch(e){}
@@ -112,7 +112,7 @@ const howFar=k=>k<1.2?`yürüyerek ${Math.max(1,Math.round(k*13))} dk`:`arabayla
 
 async function overpass(lat,lon,r){
  const a=`(around:${r*1000},${lat},${lon})`;
- const q=`[out:json][timeout:25];(nwr${a}["historic"~"^(${Object.keys(HIST).join("|")})$"]["name"];nwr${a}["tourism"~"^(museum|gallery|viewpoint|attraction)$"]["name"];nwr${a}["natural"~"^(${Object.keys(NAT).join("|")})$"]["name"];nwr${a}["waterway"="waterfall"]["name"];nwr${a}["leisure"="nature_reserve"]["name"];);out center tags 500;`;
+ const q=`[out:json][timeout:90][maxsize:268435456];(nwr${a}["historic"~"^(${Object.keys(HIST).join("|")})$"]["name"];nwr${a}["tourism"~"^(museum|gallery|viewpoint|attraction)$"]["name"];nwr${a}["natural"~"^(${Object.keys(NAT).join("|")})$"]["name"];nwr${a}["waterway"="waterfall"]["name"];nwr${a}["leisure"="nature_reserve"]["name"];);out center tags 1500;`;
  for(const u of["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"]){
   try{const res=await fetch(u,{method:"POST",body:"data="+encodeURIComponent(q),headers:{"Content-Type":"application/x-www-form-urlencoded"}});if(res.ok)return (await res.json()).elements||[]}catch(e){}
  }
@@ -133,29 +133,46 @@ function fromOsm(e){
  const w=(t.wikipedia||"").match(/^(tr|en):(.+)$/);
  return{id:"o"+e.type[0]+e.id,name:t["name:tr"]||t.name,lat,lon,cat,type,wiki:w?{lang:w[1],title:w[2]}:null,hours:t.opening_hours||"",fee:t.fee||"",desc:t["description:tr"]||t.description||""};
 }
+function points(lat,lon,r){
+ const P=[[lat,lon]];if(r<=10)return P;
+ const rings=r<=25?[[12,6]]:[[15,7],[32,12],[45,14]];
+ for(const [d,n] of rings)for(let k=0;k<n;k++){const a=2*Math.PI*k/n;P.push([lat+d/111*Math.cos(a),lon+d/(111*Math.cos(lat*Math.PI/180))*Math.sin(a)])}
+ return P;
+}
+async function wiki1(lang,lat,lon,rm){
+ const u=`https://${lang}.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${lat}|${lon}&ggsradius=${rm}&ggslimit=300&prop=coordinates|description|pageimages&piprop=thumbnail&pithumbsize=480&format=json&origin=*`;
+ try{const j=await (await fetch(u)).json();return Object.values(j.query?.pages||{}).map(p=>({...p,lang}))}catch(e){return[]}
+}
 async function wiki(lat,lon,r){
- const u=`https://tr.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${lat}|${lon}&ggsradius=${Math.min(r*1000,10000)}&ggslimit=150&prop=coordinates|description|pageimages&piprop=thumbnail&pithumbsize=480&format=json&origin=*`;
- try{const j=await (await fetch(u)).json();return Object.values(j.query?.pages||{})}catch(e){return[]}
+ const rm=Math.min(r*1000,10000),P=points(lat,lon,r),out=[];
+ for(let i=0;i<P.length;i+=4){
+  const part=await Promise.all(P.slice(i,i+4).flatMap(([a,b])=>[wiki1("tr",a,b,rm),wiki1("en",a,b,rm)]));
+  part.forEach(x=>out.push(...x));
+ }
+ const seen=new Set();return out.filter(p=>{const k=p.lang+p.pageid;if(seen.has(k))return false;seen.add(k);return true});
 }
 function fromWiki(p){
  const c=p.coordinates?.[0];if(!c)return null;const d=p.description||"",txt=p.title+" "+d;
  const ev=EV.find(([re])=>re.test(txt));
- if(ev)return{id:"w"+p.pageid,name:p.title,lat:c.lat,lon:c.lon,cat:"olay",type:d||ev[1],ev:true,wiki:{lang:"tr",title:p.title},thumb:p.thumbnail?.source||""};
- if(/mahalle|köy|ilçe|belde|okul|lise|üniversite|stadyum|havalimanı|otel|hastane|cadde|sokak|istasyon|şirket|kulüp/i.test(d))return null;
+ if(ev)return{id:"w"+p.pageid,name:p.title,lat:c.lat,lon:c.lon,cat:"olay",type:d||ev[1],ev:true,wiki:{lang:p.lang||"tr",title:p.title},thumb:p.thumbnail?.source||""};
+ if(/mahalle|köy|ilçe|belde|okul|lise|üniversite|stadyum|havalimanı|otel|hastane|cadde|sokak|istasyon|şirket|kulüp|village|neighbourhood|neighborhood|district|school|hotel|hospital|street|airport|stadium|company|municipality|town in|city in/i.test(d))return null;
  const k=KW.find(([re])=>re.test(txt));if(!k)return null;
- return{id:"w"+p.pageid,name:p.title,lat:c.lat,lon:c.lon,cat:k[1],type:d||"Wikipedia",wiki:{lang:"tr",title:p.title},thumb:p.thumbnail?.source||""};
+ return{id:"w"+p.pageid,name:p.title,lat:c.lat,lon:c.lon,cat:k[1],type:d||"Wikipedia",wiki:{lang:p.lang||"tr",title:p.title},thumb:p.thumbnail?.source||""};
 }
 async function load(){
  if(S.lat==null)return;
  $("st").textContent=`${S.label} çevresinde aranıyor…`;$("cnt").textContent="";$("out").innerHTML="";
  const evR=Math.max(S.rad,10);
+ $("st").textContent=`${S.label} çevresinde ${S.rad} km aranıyor… (geniş alanda 20–40 sn sürebilir)`;
  const [osm,wk]=await Promise.allSettled([overpass(S.lat,S.lon,S.rad),wiki(S.lat,S.lon,evR)]);
  const A=(osm.value||[]).map(fromOsm).filter(Boolean),W=(wk.value||[]).map(fromWiki).filter(Boolean);
  const norm=s=>s.toLocaleLowerCase("tr").replace(/[^a-zçğıöşü0-9]/g,"");
  const titles=new Set(A.filter(a=>a.wiki).map(a=>a.wiki.title.toLowerCase()));
+ W.sort((a,b)=>(a.wiki.lang==="tr"?0:1)-(b.wiki.lang==="tr"?0:1));
  const merged=[...A];
  for(const w of W){
   if(titles.has(w.name.toLowerCase()))continue;
+  if(w.wiki.lang==="en"&&merged.some(m=>dist(m.lat,m.lon,w.lat,w.lon)<0.3))continue;
   const twin=!w.ev&&A.find(a=>dist(a.lat,a.lon,w.lat,w.lon)<0.25&&(norm(a.name).includes(norm(w.name).slice(0,6))||norm(w.name).includes(norm(a.name).slice(0,6))));
   if(twin){twin.wiki=twin.wiki||w.wiki;twin.thumb=twin.thumb||w.thumb;continue}
   merged.push(w);
