@@ -56,6 +56,13 @@ h1 span{color:var(--coral)}
 .empty{text-align:center;color:var(--mute);padding:48px 8px}
 .more{width:100%;margin:16px 0}
 .note{background:var(--soft);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--mute);margin:10px 0 0}
+.gr{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px;padding:16px 0}
+.ph{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin:0}
+.ph img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:var(--soft);filter:sepia(.15)}
+.ph figcaption{padding:10px 12px 12px;font-size:14px}
+.yr{font:400 26px/1 "DM Serif Display",Georgia,serif;color:var(--coral)}
+.ph .ds2{margin:4px 0 6px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.cr{font-size:12px;color:var(--mute)}.cr a{color:var(--mute)}
 footer{color:var(--mute);font-size:13px;padding:24px 16px 40px}
 footer a{color:var(--ink)}
 </style>
@@ -84,7 +91,7 @@ footer a{color:var(--ink)}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const RADS=[1,3,10,25,50];
-const CATS={hepsi:"Hepsi",olay:"Burada yaşandı",tarih:"Tarih",kultur:"Müze",doga:"Doğa",gittim:"Gittiklerim"};
+const CATS={hepsi:"Hepsi",eski:"Eski fotoğraflar",olay:"Burada yaşandı",tarih:"Tarih",kultur:"Müze",doga:"Doğa",gittim:"Gittiklerim"};
 const HIST={archaeological_site:"Ören yeri",ruins:"Kalıntı",castle:"Kale",fort:"Kale",monument:"Anıt",memorial:"Anıt",city_gate:"Kent kapısı",aqueduct:"Su kemeri",bridge:"Tarihi köprü",tomb:"Türbe / mezar",church:"Tarihi kilise",mosque:"Tarihi cami",caravanserai:"Kervansaray",tower:"Tarihi kule",building:"Tarihi yapı",citywalls:"Sur",palace:"Saray",theatre:"Antik tiyatro",manor:"Konak",battlefield:"Savaş alanı",wreck:"Batık"};
 const NAT={waterfall:"Şelale",cave_entrance:"Mağara",beach:"Plaj",bay:"Koy",gorge:"Kanyon",spring:"Kaynak"};
 const EV=[[/muharebe|savaş[ıi]|kuşatma|seferi|çarpışma|baskın/i,"Savaş / kuşatma"],[/deprem|sel\b|sel felaketi|yangın|tsunami|heyelan|çığ/i,"Afet"],[/kaza|kazası|batığı|batık|düştü|faciası|kazası/i,"Kaza"],[/antlaşma|anlaşması|kongre|konferans/i,"Antlaşma / toplantı"],[/isyan|ayaklanma|direniş/i,"Ayaklanma"]];
@@ -93,7 +100,7 @@ let S={rad:3,cat:"hepsi",lat:null,lon:null,label:""},items=[],shown=30;
 let done={};try{done=JSON.parse(localStorage.getItem("sanv-done")||"{}")}catch(e){}
 try{const r=+localStorage.getItem("sanv-rad");if(RADS.includes(r))S.rad=r}catch(e){}
 const saveDone=()=>{try{localStorage.setItem("sanv-done",JSON.stringify(done))}catch(e){}};
-const DOT={olay:"var(--olay)",tarih:"var(--tarih)",kultur:"var(--kultur)",doga:"var(--doga)"};
+const DOT={eski:"var(--ink)",olay:"var(--olay)",tarih:"var(--tarih)",kultur:"var(--kultur)",doga:"var(--doga)"};
 
 function chips(){
  $("rad").innerHTML=RADS.map(r=>`<button class="chip" data-r="${r}" aria-pressed="${r===S.rad}">${r} km</button>`).join("");
@@ -163,8 +170,9 @@ async function load(){
 }
 const list=()=>items.filter(i=>S.cat==="hepsi"||(S.cat==="gittim"?done[i.id]:i.cat===S.cat));
 function render(){
- const L=list();$("cnt").textContent=L.length?`${L.length} yer`:"";
  if(S.lat==null)return;
+ if(S.cat==="eski")return renderPhotos();
+ const L=list();$("cnt").textContent=L.length?`${L.length} yer`:"";
  if(!L.length){$("out").innerHTML=`<div class="empty">${S.cat==="gittim"?"Henüz gittim diye işaretlediğin yer yok.":S.cat==="olay"?"Yakınında konumu kayıtlı bir olay bulunamadı. Yarıçapı büyütmeyi dene.":"Bu yarıçapta bir şey bulamadım. Yarıçapı büyütmeyi dene."}</div>`;return}
  $("out").innerHTML=(S.cat==="olay"?`<p class="note">Olayların konumu yaklaşıktır; savaş ve afetler genelde bölgenin ortasına işaretlenir. Bu yüzden en az 10 km içinde aranır.</p>`:"")+
   L.slice(0,shown).map(i=>`<div class="it t-${i.cat}${done[i.id]?" done":""}" id="${esc(i.id)}">
@@ -185,7 +193,52 @@ async function fill(i,el){
  ${i.ev?"":`<button class="a" data-done="${esc(i.id)}">${done[i.id]?"Gittim ✓":"Gittim"}</button>`}
  ${link?`<a class="a" href="${esc(link)}" target="_blank" rel="noopener">Devamını oku</a>`:""}</div>`;
 }
-function setLoc(lat,lon,label){S.lat=lat;S.lon=lon;S.label=label;load()}
+let photos=null,photoKey="";
+const strip=h=>{const d=document.createElement("div");d.innerHTML=h||"";return (d.textContent||"").replace(/\s+/g," ").trim()};
+const yearOf=s=>{const m=strip(s).match(/\b(1[89]\d\d|20[0-2]\d)\b/);return m?+m[1]:null};
+const IIP="iiprop=url|extmetadata&iiurlwidth=640&iiextmetadatafilter=DateTimeOriginal|ImageDescription|ObjectName|Artist|LicenseShortName&format=json&origin=*";
+async function commons(params){
+ const pages={};let cont="";
+ for(let n=0;n<6;n++){
+  try{const j=await (await fetch("https://commons.wikimedia.org/w/api.php?action=query&"+params+"&"+IIP+cont)).json();
+   for(const p of Object.values(j.query?.pages||{})){const o=pages[p.pageid]||{};pages[p.pageid]={...o,...p,imageinfo:p.imageinfo||o.imageinfo,coordinates:p.coordinates||o.coordinates}}
+   if(!j.continue)break;cont="&"+new URLSearchParams(j.continue).toString();
+  }catch(e){break}
+ }
+ return Object.values(pages);
+}
+function toPhoto(p,ref){
+ const ii=p.imageinfo?.[0];if(!ii)return null;const m=ii.extmetadata||{};
+ const y=yearOf(m.DateTimeOriginal?.value);if(!y||y>1985)return null;
+ const c=p.coordinates?.[0];
+ return{t:p.title,y,img:ii.thumburl||ii.url,page:ii.descriptionurl,desc:strip(m.ImageDescription?.value||m.ObjectName?.value||p.title.replace(/^File:|\.[a-z]+$/gi,"")).slice(0,220),by:strip(m.Artist?.value).slice(0,60),lic:strip(m.LicenseShortName?.value),km:c?dist(S.lat,S.lon,c.lat,c.lon):null,ref};
+}
+async function loadPhotos(){
+ const key=S.lat+","+S.lon+","+S.rad;if(photoKey===key&&photos)return render();
+ photoKey=key;photos=null;$("out").innerHTML=`<div class="empty">Eski fotoğraflar aranıyor…</div>`;$("cnt").textContent="";
+ const r=Math.min(Math.max(S.rad,2)*1000,10000);
+ const near=await commons(`generator=geosearch&ggscoord=${S.lat}|${S.lon}&ggsradius=${r}&ggsnamespace=6&ggslimit=200&prop=imageinfo|coordinates`);
+ let list=near.map(p=>toPhoto(p,"near")).filter(Boolean);
+ let city="";
+ try{const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&accept-language=en&lat=${S.lat}&lon=${S.lon}`)).json();const a=j.address||{};city=a.city||a.town||a.province||a.state||""}catch(e){}
+ if(city){
+  const cat=await commons(`generator=categorymembers&gcmtitle=${encodeURIComponent("Category:Old photographs of "+city)}&gcmtype=file&gcmlimit=200&prop=imageinfo`);
+  list=list.concat(cat.map(p=>toPhoto(p,"city")).filter(Boolean));
+ }
+ const seen=new Set();photos=list.filter(p=>!seen.has(p.t)&&seen.add(p.t)).sort((a,b)=>a.y-b.y||(a.ref==="near"?-1:1));
+ photos.city=city;render();
+}
+function renderPhotos(){
+ if(!photos)return loadPhotos();
+ $("cnt").textContent=photos.length?`${photos.length} fotoğraf`:"";
+ if(!photos.length){$("out").innerHTML=`<div class="empty">Bu çevrede çekim yılı kayıtlı eski bir fotoğraf bulamadım. Yarıçapı büyütmeyi ya da daha merkezi bir yer aramayı dene.</div>`;return}
+ $("out").innerHTML=`<p class="note">En eskiden yeniye sıralı (1985 öncesi). Fotoğraflar Wikimedia Commons'tan gelir; ${photos.city?`"yakında" yazmayanlar ${esc(photos.city)} genelinden eski fotoğraflardır.`:""} Yıl, fotoğrafın kayıtlı çekim tarihidir.</p><div class="gr">`+
+  photos.slice(0,shown).map(p=>`<figure class="ph"><a href="${esc(p.page)}" target="_blank" rel="noopener"><img src="${esc(p.img)}" alt="${esc(p.desc)}" loading="lazy"></a>
+  <figcaption><span class="yr">${p.y}</span> <span class="cr">${p.km!=null?"· yakında, "+fmtKm(p.km):p.ref==="city"?"· "+esc(photos.city)+" geneli":""}</span>
+  <p class="ds2">${esc(p.desc)}</p><span class="cr">${esc(p.by||"Bilinmeyen fotoğrafçı")}${p.lic?" · "+esc(p.lic):""} · <a href="${esc(p.page)}" target="_blank" rel="noopener">Commons</a></span></figcaption></figure>`).join("")+`</div>`+
+  (photos.length>shown?`<button class="a more" id="more">Daha fazla göster (${photos.length-shown})</button>`:"");
+}
+function setLoc(lat,lon,label){S.lat=lat;S.lon=lon;S.label=label;photos=null;load()}
 $("gps").onclick=()=>{
  if(!navigator.geolocation){$("st").textContent="Bu tarayıcı konum vermiyor; bir yer yazarak ara.";return}
  $("st").textContent="Konum alınıyor…";
